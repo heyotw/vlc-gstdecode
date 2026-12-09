@@ -1,0 +1,56 @@
+--- a/modules/codec/gstreamer/gstdecode.c
++++ b/modules/codec/gstreamer/gstdecode.c
+@@ -92,11 +92,13 @@
+     /* decoder main module */
+     set_description( N_( "GStreamer Based Decoder" ) )
+     set_help( MODULE_DESCRIPTION )
+-    set_capability( "video decoder", 50 )
++    set_capability( "video decoder", 100 )
+     set_section( N_( "Decoding" ) , NULL )
+     set_callbacks( OpenDecoder, CloseDecoder )
+     add_bool( "use-decodebin", true, USEDECODEBIN_TEXT,
+         USEDECODEBIN_LONGTEXT, false )
++    add_bool( "gstdecode-all", false, "Use for all codecs",
++        "Also decode codecs that have no hardware decoder (software, slower).", true )
+ vlc_module_end( )
+ 
+ void gst_vlc_dec_ensure_empty_queue( decoder_t *p_dec )
+@@ -448,6 +450,25 @@
+ /*****************************************************************************
+  * OpenDecoder: probe the decoder and return score
+  *****************************************************************************/
++/* Only take streams a V4L2 stateless hardware decoder (GStreamer v4l2sl*) can handle;
++ * everything else is left to avcodec. */
++static bool HasHwDecoder( GstStructure *p_str )
++{
++    /* Media type only: decodebin adds a parser that converts stream-format/alignment. */
++    GstCaps *caps = gst_caps_new_empty_simple( gst_structure_get_name( p_str ) );
++    GList *all = gst_element_factory_list_get_elements(
++        GST_ELEMENT_FACTORY_TYPE_DECODER, GST_RANK_MARGINAL );
++    GList *ok = gst_element_factory_list_filter( all, caps, GST_PAD_SINK, FALSE );
++    bool hw = false;
++    for( GList *l = ok; l; l = l->next )
++        if( !strncmp( GST_OBJECT_NAME( l->data ), "v4l2sl", 6 ) )
++            hw = true;
++    gst_plugin_feature_list_free( ok );
++    gst_plugin_feature_list_free( all );
++    gst_caps_unref( caps );
++    return hw;
++}
++
+ static int OpenDecoder( vlc_object_t *p_this )
+ {
+     decoder_t *p_dec = ( decoder_t* )p_this;
+@@ -472,7 +493,12 @@
+ 
+     p_str = vlc_to_gst_fmt( &p_dec->fmt_in );
+     if( !p_str )
++        return VLC_EGENERIC;
++    if( !var_InheritBool( p_dec, "gstdecode-all" ) && !HasHwDecoder( p_str ) )
++    {
++        gst_structure_free( p_str );
+         return VLC_EGENERIC;
++    }
+ 
+     /* Allocate the memory needed to store the decoder's structure */
+     p_sys = p_dec->p_sys = calloc( 1, sizeof( *p_sys ) );
